@@ -2,22 +2,21 @@
 <html>
 <head>
     <title>VN Reader Live</title>
-
     <link rel="stylesheet" href="/static/style.css">
 </head>
-
-
 <body>
 
 <h1>
-    VN Reader (Live)
+    <span>
+        VN Reader (Live)
+        <span id="statusIndicator" class="status-badge disconnected">Connecting...</span>
+    </span>
 
     <span class="controls">
-
         Font:
         <select id="fontSizeSelect">
             <option value="16">Small</option>
-            <option value="20" selected>Medium</option>
+            <option value="20">Medium</option>
             <option value="24">Large</option>
         </select>
 
@@ -27,7 +26,6 @@
             <option value="soft">Soft</option>
             <option value="sepia">Sepia</option>
         </select>
-
     </span>
 </h1>
 
