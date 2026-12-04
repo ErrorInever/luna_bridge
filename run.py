@@ -1,37 +1,88 @@
-import multiprocessing
-import uvicorn
-import requests
-import time
 import asyncio
-import bridge
+import logging
+import multiprocessing
+import os
+import sys
+import time
+import webbrowser
+from pathlib import Path
+
+import requests
+import uvicorn
+
+# main:app импортируется по имени, поэтому работаем из папки проекта
+BASE_DIR = Path(__file__).resolve().parent
+os.chdir(BASE_DIR)
+
+import bridge  # noqa: E402
+
+HOST = "127.0.0.1"
+PORT = 8000
+URL = f"http://{HOST}:{PORT}"
+
+
+def setup_logging():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
 
 def run_server():
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=False)
-
-
-def wait_server():
-    for _ in range(20):
-        try:
-            requests.get("http://127.0.0.1:8000/docs")
-            print("✅ server ready")
-            return
-        except:
-            time.sleep(0.5)
+    setup_logging()
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)
 
 
 def run_bridge():
-    asyncio.run(bridge.run())
+    setup_logging()
+    try:
+        asyncio.run(bridge.run())
+    except KeyboardInterrupt:
+        pass
+
+
+def wait_server(timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if requests.get(f"{URL}/health", timeout=1).ok:
+                return True
+        except requests.RequestException:
+            time.sleep(0.5)
+    return False
+
+
+def start(target):
+    proc = multiprocessing.Process(target=target, daemon=True)
+    proc.start()
+    return proc
 
 
 if __name__ == "__main__":
-    server = multiprocessing.Process(target=run_server)
-    server.start()
+    setup_logging()
+    log = logging.getLogger("run")
 
-    wait_server()   # 🔥 ВОТ ТУТ
+    server = start(run_server)
 
-    bridge_proc = multiprocessing.Process(target=run_bridge)
-    bridge_proc.start()
+    if not wait_server():
+        log.error("server did not start")
+        server.terminate()
+        sys.exit(1)
+    log.info("server ready")
 
-    server.join()
-    bridge_proc.join()
+    bridge_proc = start(run_bridge)
+    webbrowser.open(URL)
+
+    try:
+        while server.is_alive():
+            if not bridge_proc.is_alive():
+                log.warning("bridge stopped, restarting")
+                bridge_proc = start(run_bridge)
+            time.sleep(1)
+        log.error("server stopped")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for proc in (bridge_proc, server):
+            if proc.is_alive():
+                proc.terminate()
