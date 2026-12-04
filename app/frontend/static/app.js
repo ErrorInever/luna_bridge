@@ -15,7 +15,7 @@ const FONTS = [
 ];
 const DEFAULT_FONT = FONTS[0][0];
 
-const MAX_MESSAGES = 100; // сколько строк держим в DOM
+let maxMessages = 100; // сколько строк держим в DOM; сервер присылает своё значение (HISTORY_SIZE в config.py)
 
 const container = document.getElementById("container");
 const root = document.documentElement;
@@ -141,9 +141,38 @@ function addMessage(msg) {
 
     container.appendChild(div);
 
-    while (container.children.length > MAX_MESSAGES) {
+    while (container.children.length > maxMessages) {
         container.removeChild(container.firstChild);
     }
+}
+
+// ===== Индикаторы состояния =====
+
+const statusLamp = document.getElementById("statusLamp");
+
+let serverOnline = false;
+let lunaConnected = false;
+
+// Зелёная лампочка — сервер жив и Luna подключена, иначе красная.
+function updateLamp() {
+    const ok = serverOnline && lunaConnected;
+    statusLamp.classList.toggle("ok", ok);
+    statusLamp.classList.toggle("off", !ok);
+
+    const server = serverOnline ? "online" : "offline";
+    const luna = !serverOnline ? "unknown" : lunaConnected ? "connected" : "not connected";
+    statusLamp.title = `Server: ${server}\nLuna: ${luna}`;
+}
+
+function showServer(online) {
+    serverOnline = online;
+    if (!online) lunaConnected = false;
+    updateLamp();
+}
+
+function showLuna(connected) {
+    lunaConnected = connected;
+    updateLamp();
 }
 
 // ===== WebSocket с автопереподключением =====
@@ -158,6 +187,7 @@ function connect() {
 
     ws.onopen = () => {
         retryDelay = RETRY_MIN;
+        showServer(true);
         // сервер заново присылает всю историю — очищаем, чтобы не было дублей
         container.replaceChildren();
     };
@@ -169,10 +199,18 @@ function connect() {
         } catch (e) {
             return;
         }
-        if (typeof msg.text === "string") addMessage(msg);
+        if (msg.type === "status") {
+            showLuna(Boolean(msg.luna));
+            if (Number.isInteger(msg.history_size) && msg.history_size > 0) {
+                maxMessages = msg.history_size;
+            }
+        } else if (typeof msg.text === "string") {
+            addMessage(msg);
+        }
     };
 
     ws.onclose = () => {
+        showServer(false);
         setTimeout(connect, retryDelay);
         retryDelay = Math.min(retryDelay * 2, RETRY_MAX);
     };

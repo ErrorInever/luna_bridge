@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import config
+
 log = logging.getLogger("vn_reader")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -19,7 +22,7 @@ FRONTEND_DIR = BASE_DIR / "app" / "frontend"
 HISTORY_FILE = BASE_DIR / "data" / "messages.json"
 HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-MAX_MESSAGES = 100
+MAX_MESSAGES = config.HISTORY_SIZE
 SEND_TIMEOUT = 5  # сек: медленный клиент не должен блокировать остальных
 
 
@@ -70,12 +73,50 @@ next_id = len(messages) + 1
 connections = set()
 ingest_lock: Optional[asyncio.Lock] = None
 
+# Состояние подключения Luna: его сообщает мост (bridge.py) раз в STATUS_INTERVAL секунд.
+# Если сообщения перестали приходить (мост упал) — считаем, что Luna недоступна.
+luna_connected = False
+luna_beat = 0.0
+published_luna = False
+
+
+def luna_online() -> bool:
+    return luna_connected and (time.monotonic() - luna_beat) < config.STATUS_INTERVAL * 3
+
+
+def status_frame() -> dict:
+    return {"type": "status", "luna": luna_online(), "history_size": MAX_MESSAGES}
+
+
+async def publish_status():
+    """Рассылает статус клиентам, если он изменился."""
+    global published_luna
+    state = luna_online()
+    if state == published_luna:
+        return
+    published_luna = state
+    async with ingest_lock:
+        await broadcast(status_frame())
+
+
+async def status_watchdog():
+    while True:
+        await asyncio.sleep(1)
+        try:
+            await publish_status()
+        except Exception:
+            log.exception("status watchdog error")
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global ingest_lock
     ingest_lock = asyncio.Lock()
-    yield
+    watchdog = asyncio.create_task(status_watchdog())
+    try:
+        yield
+    finally:
+        watchdog.cancel()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -85,6 +126,10 @@ app.mount("/static", StaticFiles(directory=FRONTEND_DIR / "static"), name="stati
 class IngestRequest(BaseModel):
     text: str
     source: Optional[str] = "unknown"
+
+
+class LunaStatus(BaseModel):
+    connected: bool
 
 
 async def _send(ws: WebSocket, message: dict):
@@ -123,6 +168,15 @@ async def ingest(data: IngestRequest):
     return {"status": "ok"}
 
 
+@app.post("/luna-status")
+async def set_luna_status(data: LunaStatus):
+    global luna_connected, luna_beat
+    luna_connected = data.connected
+    luna_beat = time.monotonic()
+    await publish_status()
+    return {"status": "ok"}
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
@@ -140,6 +194,7 @@ async def websocket_endpoint(ws: WebSocket):
                 last_id = m["id"]
 
         connections.add(ws)
+        await ws.send_json(status_frame())
 
         while True:  # держим соединение, пока клиент не уйдёт
             event = await ws.receive()

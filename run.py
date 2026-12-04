@@ -15,10 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent
 os.chdir(BASE_DIR)
 
 import bridge  # noqa: E402
-
-HOST = "127.0.0.1"
-PORT = 8000
-URL = f"http://{HOST}:{PORT}"
+import config  # noqa: E402
 
 
 def setup_logging():
@@ -30,7 +27,7 @@ def setup_logging():
 
 def run_server():
     setup_logging()
-    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)
+    uvicorn.run("main:app", host=config.SERVER_HOST, port=config.SERVER_PORT, reload=False)
 
 
 def run_bridge():
@@ -45,7 +42,7 @@ def wait_server(timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if requests.get(f"{URL}/health", timeout=1).ok:
+            if requests.get(config.HEALTH_URL, timeout=1).ok:
                 return True
         except requests.RequestException:
             time.sleep(0.5)
@@ -71,7 +68,8 @@ if __name__ == "__main__":
     log.info("server ready")
 
     bridge_proc = start(run_bridge)
-    webbrowser.open(URL)
+    if config.OPEN_BROWSER:
+        webbrowser.open(config.SERVER_URL)
 
     try:
         while server.is_alive():

@@ -4,17 +4,28 @@ import logging
 
 import requests
 import websockets
+from websockets.exceptions import WebSocketException
+
+import config
 
 log = logging.getLogger("bridge")
 
-LUNA_WS = "ws://127.0.0.1:9001/api/ws/text/origin"
-INGEST_URL = "http://127.0.0.1:8000/ingest"
-
-RETRY_MIN = 1      # сек: стартовая пауза между попытками подключения к Luna
-RETRY_MAX = 5      # сек: максимальная пауза
 POST_TIMEOUT = 5   # сек
 POST_RETRIES = 3
 QUEUE_SIZE = 1000
+
+
+class LunaState:
+    """Текущее состояние подключения к Luna; изменение сразу уходит на сервер."""
+
+    def __init__(self):
+        self.connected = False
+        self.changed = asyncio.Event()
+
+    def set(self, connected):
+        if connected != self.connected:
+            self.connected = connected
+            self.changed.set()
 
 
 def extract_text(raw):
@@ -31,8 +42,16 @@ def extract_text(raw):
 
 def post_text(session, text):
     session.post(
-        INGEST_URL,
+        config.INGEST_URL,
         json={"text": text, "source": "luna"},
+        timeout=POST_TIMEOUT,
+    ).raise_for_status()
+
+
+def post_status(session, connected):
+    session.post(
+        config.STATUS_URL,
+        json={"connected": connected},
         timeout=POST_TIMEOUT,
     ).raise_for_status()
 
@@ -53,20 +72,43 @@ async def sender(queue):
             log.error("dropped line: %s", text)
 
 
+async def status_reporter(state):
+    """Сообщает серверу состояние Luna: при изменении и раз в STATUS_INTERVAL секунд."""
+    session = requests.Session()
+    while True:
+        try:
+            await asyncio.to_thread(post_status, session, state.connected)
+        except requests.RequestException:
+            pass  # сервер временно недоступен — попробуем в следующий раз
+        try:
+            await asyncio.wait_for(state.changed.wait(), config.STATUS_INTERVAL)
+        except asyncio.TimeoutError:
+            pass
+        state.changed.clear()
+
+
 async def run():
     queue = asyncio.Queue(maxsize=QUEUE_SIZE)
-    sender_task = asyncio.create_task(sender(queue))
-    delay = RETRY_MIN
+    state = LunaState()
+    tasks = [
+        asyncio.create_task(sender(queue)),
+        asyncio.create_task(status_reporter(state)),
+    ]
+    delay = config.LUNA_RETRY_MIN
+    reported_down = False  # сообщение «Luna не подключена» печатаем один раз за простой
 
     try:
         while True:
+            was_connected = False
             try:
-                log.info("connecting to Luna...")
                 async with websockets.connect(
-                    LUNA_WS, additional_headers={"User-Agent": "luna-bridge"}
+                    config.LUNA_WS_URL, additional_headers={"User-Agent": "luna-bridge"}
                 ) as ws:
-                    log.info("connected to Luna")
-                    delay = RETRY_MIN
+                    was_connected = True
+                    reported_down = False
+                    delay = config.LUNA_RETRY_MIN
+                    state.set(True)
+                    log.info("Connected to Luna")
 
                     async for raw in ws:
                         text = extract_text(raw)
@@ -78,14 +120,23 @@ async def run():
                         except asyncio.QueueFull:
                             log.error("queue is full, dropped line")
 
-                log.warning("Luna closed the connection")
-
             except asyncio.CancelledError:
                 raise
+            except (OSError, WebSocketException):
+                pass  # Luna недоступна или закрыла соединение
             except Exception as e:
-                log.warning("Luna not ready, retrying... (%s)", e)
+                log.error("Unexpected bridge error: %r", e)
+
+            state.set(False)
+            if was_connected:
+                log.warning("Luna disconnected, waiting for it...")
+                reported_down = True
+            elif not reported_down:
+                log.warning("Luna is not connected, waiting for it...")
+                reported_down = True
 
             await asyncio.sleep(delay)
-            delay = min(delay * 2, RETRY_MAX)
+            delay = min(delay * 2, config.LUNA_RETRY_MAX)
     finally:
-        sender_task.cancel()
+        for task in tasks:
+            task.cancel()
