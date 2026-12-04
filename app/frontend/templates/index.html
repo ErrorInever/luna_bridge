@@ -1,24 +1,31 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
     <title>VN Reader Live</title>
+
+    <meta charset="utf-8">
     <link rel="stylesheet" href="/static/style.css">
+
+    <!-- Веб-шрифты: подгружаются без блокировки страницы, офлайн используются локальные -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" media="print" onload="this.media='all'"
+          href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic&family=Noto+Sans+JP&family=Noto+Serif+JP&display=swap">
 </head>
+
+
 <body>
 
 <h1>
-    <span>
-        VN Reader (Live)
-        <span id="statusIndicator" class="status-badge disconnected">Connecting...</span>
-    </span>
+    VN Reader (Live)
 
     <span class="controls">
+
+        Size:
+        <select id="fontSizeSelect"></select>
+
         Font:
-        <select id="fontSizeSelect">
-            <option value="16">Small</option>
-            <option value="20">Medium</option>
-            <option value="24">Large</option>
-        </select>
+        <select id="fontFamilySelect"></select>
 
         Theme:
         <select id="themeSelect">
@@ -26,6 +33,7 @@
             <option value="soft">Soft</option>
             <option value="sepia">Sepia</option>
         </select>
+
     </span>
 </h1>
 

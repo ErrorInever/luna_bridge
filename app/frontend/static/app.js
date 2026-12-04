@@ -1,7 +1,89 @@
-const fontSelect = document.getElementById("fontSizeSelect");
-const themeSelect = document.getElementById("themeSelect");
-const statusIndicator = document.getElementById("statusIndicator");
+// ===== Настройки =====
+
+// Список размеров шрифта (px) — меняйте как угодно.
+const FONT_SIZES = [14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
+const DEFAULT_FONT_SIZE = 20;
+
+// Список шрифтов: [название в списке, значение font-family].
+const FONTS = [
+    ["Noto Sans JP", '"Noto Sans JP", sans-serif'],
+    ["Noto Serif JP", '"Noto Serif JP", serif'],
+    ["BIZ UDPGothic", '"BIZ UDPGothic", "Noto Sans JP", sans-serif'],
+    ["Yu Gothic", '"Yu Gothic", "YuGothic", "Noto Sans JP", sans-serif'],
+    ["Yu Mincho", '"Yu Mincho", "YuMincho", "Noto Serif JP", serif'],
+    ["Meiryo", 'Meiryo, "Noto Sans JP", sans-serif'],
+];
+const DEFAULT_FONT = FONTS[0][0];
+
+const MAX_MESSAGES = 100; // сколько строк держим в DOM
+
 const container = document.getElementById("container");
+const root = document.documentElement;
+
+// ===== Сохранение настроек =====
+
+function loadSetting(key, fallback) {
+    try {
+        return localStorage.getItem(key) ?? fallback;
+    } catch (e) {
+        return fallback;
+    }
+}
+
+function saveSetting(key, value) {
+    try {
+        localStorage.setItem(key, value);
+    } catch (e) {}
+}
+
+// ===== Размер шрифта =====
+
+const fontSizeSelect = document.getElementById("fontSizeSelect");
+
+for (const size of FONT_SIZES) {
+    fontSizeSelect.add(new Option(size, size));
+}
+
+function applyFontSize(size) {
+    root.style.setProperty("--msg-font-size", size + "px");
+}
+
+fontSizeSelect.addEventListener("change", (e) => {
+    applyFontSize(e.target.value);
+    saveSetting("fontSize", e.target.value);
+});
+
+let savedSize = Number(loadSetting("fontSize", DEFAULT_FONT_SIZE));
+if (!FONT_SIZES.includes(savedSize)) savedSize = FONT_SIZES.includes(DEFAULT_FONT_SIZE) ? DEFAULT_FONT_SIZE : FONT_SIZES[0];
+fontSizeSelect.value = savedSize;
+applyFontSize(savedSize);
+
+// ===== Шрифт =====
+
+const fontFamilySelect = document.getElementById("fontFamilySelect");
+
+for (const [name] of FONTS) {
+    fontFamilySelect.add(new Option(name, name));
+}
+
+function applyFont(name) {
+    const font = FONTS.find(([n]) => n === name) || FONTS[0];
+    root.style.setProperty("--msg-font-family", font[1]);
+}
+
+fontFamilySelect.addEventListener("change", (e) => {
+    applyFont(e.target.value);
+    saveSetting("fontFamily", e.target.value);
+});
+
+let savedFont = loadSetting("fontFamily", DEFAULT_FONT);
+if (!FONTS.some(([n]) => n === savedFont)) savedFont = DEFAULT_FONT;
+fontFamilySelect.value = savedFont;
+applyFont(savedFont);
+
+// ===== Тема =====
+
+const themeSelect = document.getElementById("themeSelect");
 
 const themes = {
     dark: {
@@ -11,6 +93,7 @@ const themes = {
         "--card": "rgba(255,255,255,0.04)",
         "--border": "rgba(255,255,255,0.06)"
     },
+
     soft: {
         "--bg": "#1f2227",
         "--text": "#d6d6d6",
@@ -18,6 +101,7 @@ const themes = {
         "--card": "rgba(255,255,255,0.05)",
         "--border": "rgba(255,255,255,0.08)"
     },
+
     sepia: {
         "--bg": "#2a2420",
         "--text": "#e6d3b3",
@@ -27,94 +111,73 @@ const themes = {
     }
 };
 
-function applyFontSize(size) {
-    document.documentElement.style.setProperty("--msg-font-size", size + "px");
-    if (fontSelect) fontSelect.value = size;
-    localStorage.setItem("vn_reader_font_size", size);
-}
-
-function applyTheme(themeKey) {
-    const theme = themes[themeKey] || themes.dark;
+function applyTheme(name) {
+    const theme = themes[name] || themes.dark;
     for (const key in theme) {
-        document.documentElement.style.setProperty(key, theme[key]);
+        root.style.setProperty(key, theme[key]);
     }
-    if (themeSelect) themeSelect.value = themeKey;
-    localStorage.setItem("vn_reader_theme", themeKey);
 }
 
-// Restore saved settings
-const savedFontSize = localStorage.getItem("vn_reader_font_size") || "20";
-const savedTheme = localStorage.getItem("vn_reader_theme") || "dark";
-applyFontSize(savedFontSize);
+themeSelect.addEventListener("change", (e) => {
+    applyTheme(e.target.value);
+    saveSetting("theme", e.target.value);
+});
+
+let savedTheme = loadSetting("theme", "dark");
+if (!(savedTheme in themes)) savedTheme = "dark";
+themeSelect.value = savedTheme;
 applyTheme(savedTheme);
 
-if (fontSelect) {
-    fontSelect.addEventListener("change", (e) => applyFontSize(e.target.value));
-}
+// ===== Сообщения =====
 
-if (themeSelect) {
-    themeSelect.addEventListener("change", (e) => applyTheme(e.target.value));
-}
+function addMessage(msg) {
+    const div = document.createElement("div");
+    div.className = "msg";
+    div.lang = "ja";
 
-let ws = null;
-let reconnectTimer = null;
+    const inner = document.createElement("div");
+    inner.textContent = msg.text; // textContent: без интерпретации HTML
+    div.appendChild(inner);
 
-function updateStatus(connected) {
-    if (!statusIndicator) return;
-    if (connected) {
-        statusIndicator.textContent = "Connected";
-        statusIndicator.className = "status-badge connected";
-    } else {
-        statusIndicator.textContent = "Disconnected";
-        statusIndicator.className = "status-badge disconnected";
+    container.appendChild(div);
+
+    while (container.children.length > MAX_MESSAGES) {
+        container.removeChild(container.firstChild);
     }
 }
 
-function connect() {
-    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${wsProtocol}//${window.location.host}/ws`;
+// ===== WebSocket с автопереподключением =====
 
-    ws = new WebSocket(wsUrl);
+const WS_URL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+const RETRY_MIN = 500;
+const RETRY_MAX = 5000;
+let retryDelay = RETRY_MIN;
+
+function connect() {
+    const ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
-        updateStatus(true);
-        if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
-        }
+        retryDelay = RETRY_MIN;
+        // сервер заново присылает всю историю — очищаем, чтобы не было дублей
+        container.replaceChildren();
     };
 
     ws.onmessage = (event) => {
+        let msg;
         try {
-            const msg = JSON.parse(event.data);
-            const div = document.createElement("div");
-            div.className = "msg";
-            div.innerHTML = `<div>${msg.text}</div>`;
-            container.appendChild(div);
-            container.scrollTop = container.scrollHeight;
+            msg = JSON.parse(event.data);
         } catch (e) {
-            console.error("Failed to parse websocket message", e);
+            return;
         }
+        if (typeof msg.text === "string") addMessage(msg);
     };
 
     ws.onclose = () => {
-        updateStatus(false);
-        scheduleReconnect();
+        setTimeout(connect, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, RETRY_MAX);
     };
 
-    ws.onerror = () => {
-        updateStatus(false);
-        ws.close();
-    };
-}
-
-function scheduleReconnect() {
-    if (!reconnectTimer) {
-        reconnectTimer = setTimeout(() => {
-            reconnectTimer = null;
-            connect();
-        }, 2000);
-    }
+    ws.onerror = () => ws.close();
 }
 
 connect();
