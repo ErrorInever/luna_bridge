@@ -34,6 +34,7 @@ body {
     margin-bottom: 10px;
 
     font-size: var(--msg-font-size);
+    font-family: var(--msg-font-family);
     line-height: 1.7;
 
     border: 1px solid rgba(255,255,255,0.06);
@@ -114,6 +115,7 @@ h1 {
 
 :root {
     --msg-font-size: 20px;
+    --msg-font-family: "Noto Sans JP", sans-serif;
     --bg: #232428;
     --text: #c8c8c8;
     --muted: #8a8f98;
